@@ -1,0 +1,65 @@
+name: fetch-icons
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'data-sites.js'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  icons:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 拉取站点图标与索引
+        run: |
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+
+          BASE = 'https://4mey7p4337t5v.doubao.link/app/app_17kqg99u6cu/assets/icons/'
+          os.makedirs('assets/icons', exist_ok=True)
+
+          def get(name):
+              with urllib.request.urlopen(BASE + name, timeout=30) as r:
+                  return r.read()
+
+          manifest = json.loads(get('manifest.json').decode('utf-8'))
+          dark = json.loads(get('dark.json').decode('utf-8'))
+
+          ok = fail = 0
+          for host, fn in manifest.items():
+              path = os.path.join('assets/icons', fn)
+              if os.path.exists(path) and os.path.getsize(path) > 200:
+                  ok += 1
+                  continue
+              try:
+                  open(path, 'wb').write(get(fn))
+                  ok += 1
+              except Exception as e:
+                  fail += 1
+                  print('fail', fn, e)
+          print('icons', ok, 'failed', fail)
+
+          cur = open('data-icons.js', encoding='utf-8').read()
+          m = re.search(r'var ICON_NAMES\s*=\s*(\{.*?\});', cur, re.S)
+          names = m.group(1) if m else '{}'
+          out = ("var ICON_BASE='assets/icons/';\n"
+                 'var DARK=' + json.dumps(dark, ensure_ascii=False, separators=(',', ':')) + ';\n'
+                 'var ICONS=' + json.dumps(manifest, ensure_ascii=False, separators=(',', ':')) + ';\n'
+                 'var ICON_NAMES=' + names + ';\n')
+          open('data-icons.js', 'w', encoding='utf-8').write(out)
+          PY
+
+      - name: 提交图标
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add assets/icons data-icons.js
+          if git diff --cached --quiet; then echo 'nothing changed'; exit 0; fi
+          git commit -m 'chore: 自动同步站点图标'
+          git push
